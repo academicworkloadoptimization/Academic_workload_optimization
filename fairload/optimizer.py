@@ -31,7 +31,7 @@ def generate_schedule(department, academic_year, connection=None):
             )
             tasks = cur.fetchall()
             cur.execute(
-                """SELECT wa.faculty_id, COALESCE(SUM(wa.workload_hours),0) AS load
+                """SELECT wa.faculty_id, COALESCE(SUM(wa.workload_hours),0) AS `load`
                    FROM workload_allocations wa JOIN faculty f ON f.faculty_id=wa.faculty_id
                    WHERE f.department=%s AND wa.academic_year=%s AND wa.status IN ('Draft','Published')
                    GROUP BY wa.faculty_id""",

@@ -179,7 +179,7 @@ def admin_assign_task():
             faculty = cur.fetchone()
             if not faculty:
                 raise ValueError("Faculty member not found")
-            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS load FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s", (faculty_id, year))
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS `load` FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s", (faculty_id, year))
             if float(cur.fetchone()["load"]) + hours > float(faculty["max_workload"]):
                 raise ValueError("Allocation exceeds faculty max_workload")
             cur.execute(
@@ -272,7 +272,7 @@ def api_override():
             cur.execute("SELECT max_workload FROM faculty WHERE faculty_id=%s FOR UPDATE", (faculty_id,))
             faculty = cur.fetchone()
             if not faculty: return error("Faculty member not found", 404)
-            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS load FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND allocation_id<>%s", (faculty_id, allocation["academic_year"], allocation_id))
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS `load` FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND allocation_id<>%s", (faculty_id, allocation["academic_year"], allocation_id))
             if float(cur.fetchone()["load"]) + float(allocation["workload_hours"]) > float(faculty["max_workload"]):
                 return error("Allocation exceeds faculty max_workload")
             cur.execute("UPDATE workload_allocations SET faculty_id=%s WHERE allocation_id=%s AND status='Draft'", (faculty_id, allocation_id))
