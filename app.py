@@ -337,7 +337,7 @@ def api_analytics():
                            GROUP BY f.faculty_id, f.faculty_name, f.department, f.designation,
                                     f.max_workload, years.academic_year
                        )
-                       SELECT faculty_load.*,
+                       SELECT s.*,
                               DENSE_RANK() OVER (PARTITION BY department, academic_year
                                   ORDER BY total_workload DESC) AS workload_rank,
                               AVG(total_workload) OVER (PARTITION BY department, academic_year) AS avg_workload,
@@ -346,7 +346,7 @@ def api_analytics():
                               MIN(total_workload) OVER (PARTITION BY department, academic_year) AS lowest_workload,
                               total_workload-AVG(total_workload) OVER
                                   (PARTITION BY department, academic_year) AS deviation
-                       FROM faculty_load WHERE academic_year=%s"""
+                       FROM faculty_load AS s WHERE s.academic_year=%s"""
             params = [year]
             if department:
                 query += " AND s.department=%s"; params.append(department)
