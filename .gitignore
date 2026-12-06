@@ -1,0 +1,6 @@
+.env
+academic_workload_backup.sql
+__pycache__/
+*.py[cod]
+.venv/
+venv/

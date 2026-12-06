@@ -3,13 +3,12 @@ import math
 
 import pymysql
 from dotenv import load_dotenv
-load_dotenv(override=True)
+load_dotenv()
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 
-from fairload.db import connection, get_connection
+from fairload.db import connection
 from fairload.optimizer import generate_schedule
 
-load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "local-fairload-demo-change-this")
 DEFAULT_YEAR = os.getenv("DEFAULT_ACADEMIC_YEAR", "2026-27")
@@ -20,7 +19,7 @@ def error(message, status=400):
 
 
 def db_error(exc):
-    # MySQL SIGNAL SQLSTATE 45000 is returned by triggers as error 1644.
+    # Normalize MySQL errors for the API and admin forms.
     if isinstance(exc, (pymysql.err.OperationalError, pymysql.err.InternalError)):
         args = getattr(exc, "args", ())
         message = str(args[1]) if len(args) > 1 else str(exc)
@@ -176,7 +175,13 @@ def admin_assign_task():
         if hours <= 0 or not year or task_type not in ("course", "committee"): raise ValueError("Choose a task and enter positive hours and an academic year.")
         course_id, committee_id = (task_id, None) if task_type == "course" else (None, task_id)
         with connection() as conn, conn.cursor() as cur:
-            cur.execute("SET @fairload_actor=%s", (session.get("admin_name", "admin"),))
+            cur.execute("SELECT max_workload FROM faculty WHERE faculty_id=%s FOR UPDATE", (faculty_id,))
+            faculty = cur.fetchone()
+            if not faculty:
+                raise ValueError("Faculty member not found")
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS load FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s", (faculty_id, year))
+            if float(cur.fetchone()["load"]) + hours > float(faculty["max_workload"]):
+                raise ValueError("Allocation exceeds faculty max_workload")
             cur.execute(
                 """INSERT INTO workload_allocations
                    (faculty_id, course_id, committee_id, workload_hours, academic_year, status)
@@ -192,7 +197,6 @@ def admin_assign_task():
                    VALUES (%s, 'TASK_ASSIGN', NULL, %s, %s)""",
                 (allocation_id, hours, session.get("admin_name", "admin")),
             )
-            cur.execute("SET @fairload_actor=NULL")
         return redirect(url_for("admin_dashboard", notice="Task assigned as a draft."))
     except (KeyError, ValueError) as exc: return redirect(url_for("admin_dashboard", notice=f"Invalid assignment: {exc}", type="danger"))
     except pymysql.MySQLError as exc: return redirect(url_for("admin_dashboard", notice=str(exc), type="danger"))
@@ -261,9 +265,20 @@ def api_override():
     data = request.get_json(silent=True) or {}
     try:
         with connection() as conn, conn.cursor() as cur:
-            cur.execute("UPDATE workload_allocations SET faculty_id=%s WHERE allocation_id=%s AND status='Draft'",
-                        (int(data["faculty_id"]), int(data["allocation_id"])))
+            faculty_id, allocation_id = int(data["faculty_id"]), int(data["allocation_id"])
+            cur.execute("SELECT faculty_id, workload_hours, academic_year FROM workload_allocations WHERE allocation_id=%s AND status='Draft' FOR UPDATE", (allocation_id,))
+            allocation = cur.fetchone()
+            if not allocation: return error("Draft allocation not found", 404)
+            cur.execute("SELECT max_workload FROM faculty WHERE faculty_id=%s FOR UPDATE", (faculty_id,))
+            faculty = cur.fetchone()
+            if not faculty: return error("Faculty member not found", 404)
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS load FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND allocation_id<>%s", (faculty_id, allocation["academic_year"], allocation_id))
+            if float(cur.fetchone()["load"]) + float(allocation["workload_hours"]) > float(faculty["max_workload"]):
+                return error("Allocation exceeds faculty max_workload")
+            cur.execute("UPDATE workload_allocations SET faculty_id=%s WHERE allocation_id=%s AND status='Draft'", (faculty_id, allocation_id))
             if not cur.rowcount: return error("Draft allocation not found", 404)
+            cur.execute("INSERT INTO audit_logs (allocation_id, action_type, old_hours, new_hours, changed_by) VALUES (%s,'REASSIGN',%s,%s,%s)",
+                        (allocation_id, allocation["workload_hours"], allocation["workload_hours"], session.get("admin_name", "admin")))
         return jsonify({"message": "Assignment updated"})
     except (KeyError, ValueError) as exc: return error(f"Invalid request: {exc}")
     except pymysql.MySQLError as exc: return db_error(exc)
@@ -274,10 +289,13 @@ def api_publish():
     if (denied := api_auth("admin")): return denied
     year = str((request.get_json(silent=True) or {}).get("academic_year", DEFAULT_YEAR))[:20]
     try:
-        conn = get_connection(autocommit=True)
-        try:
-            with conn.cursor() as cur: cur.execute("CALL publish_workload(%s)", (year,))
-        finally: conn.close()
+        with connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT allocation_id, workload_hours FROM workload_allocations WHERE academic_year=%s AND status='Draft' FOR UPDATE", (year,))
+            allocations = cur.fetchall()
+            cur.execute("UPDATE workload_allocations SET status='Published' WHERE academic_year=%s AND status='Draft'", (year,))
+            actor = session.get("admin_name", "admin")
+            cur.executemany("INSERT INTO audit_logs (allocation_id, action_type, old_hours, new_hours, changed_by) VALUES (%s,'PUBLISH',%s,%s,%s)",
+                            [(row["allocation_id"], row["workload_hours"], row["workload_hours"], actor) for row in allocations])
         return jsonify({"message": "Schedule published", "academic_year": year})
     except pymysql.MySQLError as exc: return db_error(exc)
 

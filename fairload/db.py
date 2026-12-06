@@ -14,8 +14,10 @@ def get_connection(*, autocommit=False):
     parsed = urlparse(database_url)
     if parsed.scheme not in ("mysql", "mysql+pymysql"):
         raise RuntimeError("DATABASE_URL must use mysql+pymysql")
+    if not parsed.hostname or not parsed.path.lstrip("/"):
+        raise RuntimeError("DATABASE_URL must include a database host and name")
     return pymysql.connect(
-        host=parsed.hostname or "127.0.0.1", port=parsed.port or 3306,
+        host=parsed.hostname, port=parsed.port or 3306,
         user=unquote(parsed.username or ""), password=unquote(parsed.password or ""),
         database=parsed.path.lstrip("/"), charset="utf8mb4",
         cursorclass=DictCursor, autocommit=autocommit,

@@ -69,6 +69,10 @@ def generate_schedule(department, academic_year, connection=None):
                            VALUES (%s,%s,%s,%s,%s,'Draft')""",
                         (faculty_id, course_id, committee_id, task['hours'], academic_year),
                     )
+                    cur.execute(
+                        "INSERT INTO audit_logs (allocation_id, action_type, old_hours, new_hours, changed_by) VALUES (%s,'TASK_ASSIGN',NULL,%s,'schedule-generator')",
+                        (cur.lastrowid, task['hours']),
+                    )
             else:
                 assignments = []
         if owns_connection:
