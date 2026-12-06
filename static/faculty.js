@@ -27,8 +27,29 @@ async function loadPerson(id) {
     {label:'Department average',data:[own?Number(own.avg_workload):0],backgroundColor:'#d28d35',borderRadius:6}
   ]},options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true,title:{display:true,text:'Hours'}}},plugins:{legend:{position:'bottom'}}}});
   const tbody=$('#tasks'); tbody.replaceChildren();
-  if(!tasks.length){const row=tbody.insertRow();const cell=row.insertCell();cell.colSpan=3;cell.className='text-secondary py-4';cell.textContent='No published assignments for this academic year.';return;}
-  for(const task of tasks){const row=tbody.insertRow();row.insertCell().textContent=task.task_name;row.insertCell().textContent=task.task_type;row.insertCell().textContent=`${Number(task.workload_hours).toFixed(1)} h`;}
+  if(!tasks.length){const row=tbody.insertRow();const cell=row.insertCell();cell.colSpan=6;cell.className='text-secondary py-4';cell.textContent='No published assignments for this academic year.';return;}
+  for(const task of tasks){
+    const row=tbody.insertRow(); row.insertCell().textContent=task.task_name; row.insertCell().textContent=task.task_type;
+    row.insertCell().textContent=`${Number(task.workload_hours).toFixed(1)} h`;
+    const statusCell=row.insertCell();
+    const setStatus=(status)=>{const badge=document.createElement('span');badge.className=`badge ${status==='Completed'?'text-bg-success':'task-pending'}`;badge.textContent=status==='Completed'?'Completed':'Pending';statusCell.replaceChildren(badge);};
+    const completedCell=row.insertCell();
+    const formatDate=value=>value?new Date(value).toLocaleString():'—';
+    setStatus(task.task_status);
+    completedCell.textContent=formatDate(task.completed_at);
+    const actionCell=row.insertCell();
+    if(window.FAIRLOAD_ROLE==='faculty' && task.task_status!=='Completed'){
+      const button=document.createElement('button'); button.type='button'; button.className='btn btn-sm btn-outline-success'; button.textContent='Mark Completed';
+      button.addEventListener('click',async()=>{
+        button.disabled=true;
+        try{
+          const response=await fetch(`/api/faculty/allocations/${task.allocation_id}/complete`,{method:'POST'});
+          const result=await response.json(); if(!response.ok) throw new Error(result.error||'Could not complete assignment');
+          task.task_status=result.task_status; task.completed_at=result.completed_at; setStatus(task.task_status); completedCell.textContent=formatDate(task.completed_at); actionCell.replaceChildren();
+        }catch(error){button.disabled=false;alert(error.message);}
+      }); actionCell.append(button);
+    }
+  }
 }
 if(window.FAIRLOAD_ROLE==='admin') $('#facultySelect').addEventListener('change',event=>loadPerson(event.target.value).catch(e=>alert(e.message)));
 loadFaculty().catch(error=>{$('#tasks').textContent=error.message;});

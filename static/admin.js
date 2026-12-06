@@ -19,11 +19,15 @@ async function loadAssignments() {
   const items = await api(`/api/schedule/staging?department=${encodeURIComponent(department())}&academic_year=${encodeURIComponent(year())}`);
   const tbody = $('#stagingRows'); tbody.replaceChildren();
   $('#draftCount').textContent = `${items.length} assignment${items.length === 1 ? '' : 's'}`;
-  if (!items.length) { const row=tbody.insertRow(); const cell=row.insertCell(); cell.colSpan=4; cell.className='text-secondary py-4 text-center'; cell.textContent='No assignments for this selection.'; return; }
+  if (!items.length) { const row=tbody.insertRow(); const cell=row.insertCell(); cell.colSpan=6; cell.className='text-secondary py-4 text-center'; cell.textContent='No assignments for this selection.'; return; }
   for (const item of items) {
     const row=tbody.insertRow(); row.insertCell().textContent=item.task_name || item.task_type;
     row.insertCell().textContent=`${Number(item.workload_hours).toFixed(1)} h`;
     row.insertCell().textContent=item.status;
+    const taskStatus=row.insertCell(); const badge=document.createElement('span');
+    badge.className=`badge ${item.task_status==='Completed'?'text-bg-success':'task-pending'}`;
+    badge.textContent=item.task_status==='Completed'?'Completed':'Pending'; taskStatus.append(badge);
+    row.insertCell().textContent=item.completed_at?new Date(item.completed_at).toLocaleString():'—';
     const cell=row.insertCell();
     if (item.status !== 'Draft') { cell.textContent=item.faculty_name; continue; }
     const select=document.createElement('select'); select.className='form-select form-select-sm';

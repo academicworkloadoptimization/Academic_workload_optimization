@@ -246,7 +246,8 @@ def api_staging_schedule():
             query = """SELECT wa.allocation_id, wa.faculty_id, f.faculty_name,
                           COALESCE(c.course_name, cm.committee_name) AS task_name,
                           IF(c.course_id IS NULL,'Committee','Course') AS task_type,
-                          wa.workload_hours, wa.academic_year, wa.status
+                          wa.workload_hours, wa.academic_year, wa.status,
+                          wa.task_status, wa.completed_at
                    FROM workload_allocations wa JOIN faculty f ON f.faculty_id=wa.faculty_id
                    LEFT JOIN courses c ON c.course_id=wa.course_id
                    LEFT JOIN committees cm ON cm.committee_id=wa.committee_id
@@ -368,13 +369,56 @@ def api_faculty_schedule(faculty_id):
     try:
         with connection() as conn, conn.cursor() as cur:
             cur.execute(
-                """SELECT COALESCE(c.course_name, cm.committee_name) AS task_name,
-                          IF(c.course_id IS NULL,'Committee','Course') AS task_type, wa.workload_hours
+                """SELECT wa.allocation_id, COALESCE(c.course_name, cm.committee_name) AS task_name,
+                          IF(c.course_id IS NULL,'Committee','Course') AS task_type, wa.workload_hours,
+                          wa.task_status, wa.completed_at
                    FROM workload_allocations wa LEFT JOIN courses c ON c.course_id=wa.course_id
                    LEFT JOIN committees cm ON cm.committee_id=wa.committee_id
                    WHERE wa.faculty_id=%s AND wa.academic_year=%s AND wa.status='Published' ORDER BY task_name""",
                 (faculty_id, year))
             return jsonify(cur.fetchall())
+    except pymysql.MySQLError as exc: return db_error(exc)
+
+
+@app.post("/api/faculty/allocations/<int:allocation_id>/complete")
+def api_complete_allocation(allocation_id):
+    if (denied := api_auth("faculty")): return denied
+    if session.get("role") != "faculty":
+        return error("Only faculty members can complete their own assignments", 403)
+    faculty_id = session.get("faculty_id")
+    try:
+        with connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """UPDATE workload_allocations
+                   SET task_status = 'Completed', completed_at = NOW()
+                   WHERE allocation_id = %s AND faculty_id = %s
+                     AND status = 'Published'
+                     AND (task_status IS NULL OR task_status <> 'Completed')""",
+                (allocation_id, faculty_id),
+            )
+            if not cur.rowcount:
+                cur.execute(
+                    """SELECT task_status, completed_at FROM workload_allocations
+                       WHERE allocation_id=%s AND faculty_id=%s AND status='Published'""",
+                    (allocation_id, faculty_id),
+                )
+                allocation = cur.fetchone()
+                if not allocation:
+                    return error("Assignment not found", 404)
+                if allocation.get("task_status") != "Completed":
+                    return error("Assignment could not be marked completed", 409)
+            else:
+                cur.execute(
+                    """INSERT INTO audit_logs (allocation_id, action_type, changed_by)
+                       VALUES (%s, 'TASK_COMPLETED', %s)""",
+                    (allocation_id, session.get("faculty_name", str(faculty_id))),
+                )
+                cur.execute(
+                    "SELECT task_status, completed_at FROM workload_allocations WHERE allocation_id=%s AND faculty_id=%s",
+                    (allocation_id, faculty_id),
+                )
+                allocation = cur.fetchone()
+        return jsonify(allocation)
     except pymysql.MySQLError as exc: return db_error(exc)
 
 
