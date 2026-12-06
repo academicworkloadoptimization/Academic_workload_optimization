@@ -1,0 +1,13 @@
+:root { --ink:#172d3d; --blue:#176b87; --paper:#f3f6f7; --line:#e5ebee; }
+body { background:var(--paper); color:var(--ink); }
+.navbar { background:#14384a; }
+.navbar-brand { letter-spacing:.02em; }
+.eyebrow { color:var(--blue); font-size:.72rem; font-weight:700; letter-spacing:.12em; }
+.panel { background:#fff; border:1px solid var(--line); border-radius:14px; padding:1.15rem; box-shadow:0 5px 20px rgba(20,56,74,.035); }
+.panel-heading { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding-bottom:.9rem; }
+.chart-wrap { height:290px; }
+.table thead th { background:#f8fafb; color:#637580; font-size:.74rem; font-weight:700; letter-spacing:.045em; text-transform:uppercase; white-space:nowrap; }
+.table td { font-size:.9rem; }
+.form-label { font-size:.82rem; color:#60737f; }
+.form-control,.form-select { border-color:#dbe4e8; }
+@media (max-width:767px) { .chart-wrap { height:240px; } }
