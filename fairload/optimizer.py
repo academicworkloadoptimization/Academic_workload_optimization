@@ -38,6 +38,17 @@ def generate_schedule(department, academic_year, connection=None):
                 (department, academic_year),
             )
             fixed = {r['faculty_id']: float(r['load']) for r in cur.fetchall()}
+            cur.execute(
+                """SELECT wa.faculty_id, COALESCE(SUM(wa.workload_hours),0) AS completed
+                   FROM workload_allocations wa JOIN faculty f ON f.faculty_id=wa.faculty_id
+                   WHERE f.department=%s AND wa.academic_year=%s AND wa.status IN ('Draft','Published')
+                     AND wa.task_status='Completed'
+                   GROUP BY wa.faculty_id""",
+                (department, academic_year),
+            )
+            completed = {r['faculty_id']: float(r['completed']) for r in cur.fetchall()}
+            fixed = {faculty_id: max(0.0, hours - completed.get(faculty_id, 0.0))
+                     for faculty_id, hours in fixed.items()}
 
             if tasks:
                 model = pulp.LpProblem("FairLoad_Balance", pulp.LpMinimize)

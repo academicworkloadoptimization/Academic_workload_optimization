@@ -180,7 +180,10 @@ def admin_assign_task():
             if not faculty:
                 raise ValueError("Faculty member not found")
             cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS `load` FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s", (faculty_id, year))
-            if float(cur.fetchone()["load"]) + hours > float(faculty["max_workload"]):
+            current_load = float(cur.fetchone()["load"])
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS completed FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND task_status='Completed'", (faculty_id, year))
+            active_load = max(0.0, current_load - float(cur.fetchone()["completed"]))
+            if active_load + hours > float(faculty["max_workload"]):
                 raise ValueError("Allocation exceeds faculty max_workload")
             cur.execute(
                 """INSERT INTO workload_allocations
@@ -274,7 +277,10 @@ def api_override():
             faculty = cur.fetchone()
             if not faculty: return error("Faculty member not found", 404)
             cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS `load` FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND allocation_id<>%s", (faculty_id, allocation["academic_year"], allocation_id))
-            if float(cur.fetchone()["load"]) + float(allocation["workload_hours"]) > float(faculty["max_workload"]):
+            current_load = float(cur.fetchone()["load"])
+            cur.execute("SELECT COALESCE(SUM(workload_hours),0) AS completed FROM workload_allocations WHERE faculty_id=%s AND academic_year=%s AND allocation_id<>%s AND task_status='Completed'", (faculty_id, allocation["academic_year"], allocation_id))
+            active_load = max(0.0, current_load - float(cur.fetchone()["completed"]))
+            if active_load + float(allocation["workload_hours"]) > float(faculty["max_workload"]):
                 return error("Allocation exceeds faculty max_workload")
             cur.execute("UPDATE workload_allocations SET faculty_id=%s WHERE allocation_id=%s AND status='Draft'", (faculty_id, allocation_id))
             if not cur.rowcount: return error("Draft allocation not found", 404)
@@ -308,14 +314,39 @@ def api_analytics():
     department = request.args.get("department")
     try:
         with connection() as conn, conn.cursor() as cur:
-            query = """SELECT s.*, r.workload_rank, d.avg_workload, d.workload_stddev,
-                              s.total_workload - d.avg_workload AS deviation
-                       FROM faculty_workload_summary s
-                       LEFT JOIN faculty_workload_ranking r
-                         ON r.faculty_id=s.faculty_id AND r.academic_year=s.academic_year
-                       LEFT JOIN department_workload_analytics d
-                         ON d.department=s.department AND d.academic_year=s.academic_year
-                       WHERE s.academic_year=%s"""
+            query = """WITH faculty_load AS (
+                           SELECT f.faculty_id, f.faculty_name, f.department, f.designation,
+                                  f.max_workload, years.academic_year,
+                                  COALESCE(SUM(CASE WHEN wa.status='Published'
+                                      AND COALESCE(wa.task_status, 'Pending') <> 'Completed'
+                                      THEN wa.workload_hours ELSE 0 END),0) AS total_workload,
+                                  COALESCE(SUM(CASE WHEN wa.status='Published'
+                                      AND COALESCE(wa.task_status, 'Pending') <> 'Completed'
+                                      THEN wa.workload_hours ELSE 0 END),0) AS pending_hours,
+                                  COALESCE(SUM(CASE WHEN wa.status='Published'
+                                      AND wa.task_status='Completed'
+                                      THEN wa.workload_hours ELSE 0 END),0) AS completed_hours,
+                                  SUM(CASE WHEN wa.status='Published' THEN 1 ELSE 0 END) AS total_allocations,
+                                  GREATEST(0, f.max_workload-COALESCE(SUM(CASE WHEN wa.status='Published'
+                                      AND COALESCE(wa.task_status, 'Pending') <> 'Completed'
+                                      THEN wa.workload_hours ELSE 0 END),0)) AS remaining_capacity
+                           FROM faculty f
+                           CROSS JOIN (SELECT DISTINCT academic_year FROM workload_allocations) years
+                           LEFT JOIN workload_allocations wa
+                             ON wa.faculty_id=f.faculty_id AND wa.academic_year=years.academic_year
+                           GROUP BY f.faculty_id, f.faculty_name, f.department, f.designation,
+                                    f.max_workload, years.academic_year
+                       )
+                       SELECT faculty_load.*,
+                              DENSE_RANK() OVER (PARTITION BY department, academic_year
+                                  ORDER BY total_workload DESC) AS workload_rank,
+                              AVG(total_workload) OVER (PARTITION BY department, academic_year) AS avg_workload,
+                              STDDEV_POP(total_workload) OVER (PARTITION BY department, academic_year) AS workload_stddev,
+                              MAX(total_workload) OVER (PARTITION BY department, academic_year) AS highest_workload,
+                              MIN(total_workload) OVER (PARTITION BY department, academic_year) AS lowest_workload,
+                              total_workload-AVG(total_workload) OVER
+                                  (PARTITION BY department, academic_year) AS deviation
+                       FROM faculty_load WHERE academic_year=%s"""
             params = [year]
             if department:
                 query += " AND s.department=%s"; params.append(department)

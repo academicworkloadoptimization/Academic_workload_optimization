@@ -54,7 +54,7 @@ async function loadMetrics() {
   if (!rows.length) { const row=tbody.insertRow(); const cell=row.insertCell(); cell.colSpan=7; cell.textContent='No workload data for this year.'; cell.className='text-secondary py-3'; }
   if (chart) chart.destroy();
   chart=new Chart($('#equityChart'),{type:'bar',data:{labels:rows.map(x=>x.faculty_name),datasets:[
-    {label:'Workload (hours)',data:rows.map(x=>Number(x.total_workload)),backgroundColor:'#176b87',borderRadius:6},
+    {label:'Active workload (hours)',data:rows.map(x=>Number(x.total_workload)),backgroundColor:'#176b87',borderRadius:6},
     {label:'Department average',data:rows.map(x=>Number(x.avg_workload)),type:'line',borderColor:'#d28d35',pointRadius:2}
   ]},options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true,title:{display:true,text:'Hours'}}},plugins:{legend:{position:'bottom'}}}});
 }
